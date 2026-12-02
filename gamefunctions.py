@@ -4,6 +4,8 @@ import random
 import json
 import os
 
+from WanderingMonster import WanderingMonster
+
 
 def purchase_item(itemPrice, startingMoney, quantityToPurchase=1):
     """Buy as many requested items as the player can afford.
@@ -108,9 +110,12 @@ def new_game():
         print("Please enter a name.")
         name = input("What is your name? ").strip()
     print_welcome(name, 40)
-    return {"player_name": name, "player_health": 30,
+    state = {"player_name": name, "player_health": 30,
             "max_health": 30, "player_gold": 300, "player_power": 5,
-            "player_inventory": [], "map_state": create_map()}
+            "player_inventory": [], "map_state": create_map(),
+            "monsters": []}
+    spawn_monsters(state, 1)
+    return state
 
 
 def town_choice(state):
@@ -356,13 +361,27 @@ def validate_save(data):
 
 def state_to_data(state):
     """Return a JSON-ready copy of state (dict), without changing it."""
-    return dict(state)
+    data = dict(state)
+    data["monsters"] = [monster.to_dict() for monster in state["monsters"]]
+    return data
 
 
 def data_to_state(data):
     """Validate data (dict) and return usable game state (dict)."""
     validate_save(data)
     validate_map(data)
+    if not isinstance(data["monsters"], list) or not data["monsters"]:
+        raise ValueError("Save must include monsters.")
+    monsters = [WanderingMonster.from_dict(item)
+                for item in data["monsters"]]
+    occupied = []
+    for monster in monsters:
+        position = [monster.x, monster.y]
+        validate_position(position)
+        if position in occupied or position == data["map_state"]["town"]:
+            raise ValueError("Monsters must occupy separate trail squares.")
+        occupied.append(position)
+    data["monsters"] = monsters
     return data
 
 
@@ -431,8 +450,7 @@ def random_map_square(occupied):
 
 def create_map():
     """Return a fresh 10-by-10 map model with town at [0, 0]."""
-    return {"player": [0, 0], "town": [0, 0],
-            "monster": random_map_square([[0, 0]])}
+    return {"player": [0, 0], "town": [0, 0]}
 
 
 def move_player(game_state, direction):
@@ -458,7 +476,7 @@ def move_player(game_state, direction):
     map_state["player"] = [x + dx, y + dy]
     if map_state["player"] == map_state["town"]:
         return "returned_to_town"
-    if map_state["player"] == map_state["monster"]:
+    if monster_at_player(game_state) is not None:
         return "monster_encounter"
     return "moved"
 
@@ -474,8 +492,9 @@ def draw_text_map(state):
             symbol = "."
             if position == map_state["town"]:
                 symbol = "T"
-            if position == map_state["monster"]:
-                symbol = "M"
+            for monster in state["monsters"]:
+                if position == [monster.x, monster.y]:
+                    symbol = "M"
             if position == map_state["player"]:
                 symbol = "P"
             row += symbol
@@ -493,23 +512,13 @@ def text_map_interface(state):
         event = move_player(state, directions[choice])
         if before == state["map_state"]["player"]:
             print("The map ends here. Choose another direction.")
+        elif event != "monster_encounter":
+            move_monsters(state)
         draw_text_map(state)
         if event == "returned_to_town":
             return "town"
         if event == "monster_encounter":
             return "monster"
-
-
-def explore(state):
-    """Alternate map exploration and combat, returning only in town."""
-    while map_interface(state) == "monster":
-        result = fight_monster(state, new_random_monster())
-        map_state = state["map_state"]
-        map_state["monster"] = random_map_square(
-            [map_state["town"], map_state["player"]])
-        if result == "lost":
-            map_state["player"] = list(map_state["town"])
-            return
 
 
 def load_pygame():
@@ -541,7 +550,7 @@ def draw_map(state):
     """Draw the 10-by-10 model in the open map window, without edits.
 
     Args:
-        state (dict): Player, town, and the fixed monster square.
+        state (dict): Player, town, and WanderingMonster objects.
 
     Returns:
         None. Each grid square is exactly 32 by 32 pixels.
@@ -557,9 +566,9 @@ def draw_map(state):
     town_x, town_y = state["map_state"]["town"]
     pygame.draw.circle(screen, (80, 210, 110),
                        (32 * town_x + 16, 32 * town_y + 16), 13)
-    monster_x, monster_y = state["map_state"]["monster"]
-    pygame.draw.circle(screen, (235, 80, 75),
-                       (32 * monster_x + 16, 32 * monster_y + 16), 11)
+    for monster in state["monsters"]:
+        pygame.draw.circle(screen, (235, 80, 75),
+                           (32 * monster.x + 16, 32 * monster.y + 16), 11)
     x, y = state["map_state"]["player"]
     pygame.draw.rect(screen, (100, 180, 255), (32 * x + 7, 32 * y + 7, 18, 18))
     text_font = pygame.font.SysFont("Arial", 16)
@@ -597,9 +606,13 @@ def graphical_map_event(state, event):
                   pygame.K_RIGHT: "right", pygame.K_d: "right"}
     if event.key not in directions:
         return None
+    before = list(state["map_state"]["player"])
     result = move_player(state, directions[event.key])
+    # Detect a collision before moving monsters away from that square.
     if result == "monster_encounter":
         return "monster"
+    if before != state["map_state"]["player"]:
+        move_monsters(state)
     if result == "returned_to_town":
         return "town"
     return None
@@ -654,10 +667,57 @@ def validate_map(data):
     map_state = data["map_state"]
     if not isinstance(map_state, dict):
         raise ValueError("Map must be a dictionary.")
-    for key in ["player", "town", "monster"]:
+    for key in ["player", "town"]:
         validate_position(map_state[key])
-    if map_state["monster"] == map_state["town"]:
-        raise ValueError("A monster cannot occupy town.")
+
+
+def spawn_monsters(state, count):
+    """Append count (int) monsters to state, avoiding occupied squares."""
+    map_state = state["map_state"]
+    forbidden = [tuple(map_state["town"]), tuple(map_state["player"])]
+    for unused in range(count):
+        occupied = [(monster.x, monster.y) for monster in state["monsters"]]
+        monster = WanderingMonster.random_spawn(occupied, forbidden, 10, 10)
+        state["monsters"].append(monster)
+
+
+def monster_at_player(state):
+    """Return the monster at the player's position, or None."""
+    for monster in state["monsters"]:
+        if [monster.x, monster.y] == state["map_state"]["player"]:
+            return monster
+    return None
+
+
+def move_monsters(state):
+    """Attempt one move per monster, keeping all locations distinct."""
+    map_state = state["map_state"]
+    forbidden = [tuple(map_state["player"]), tuple(map_state["town"])]
+    for monster in state["monsters"]:
+        occupied = [(other.x, other.y) for other in state["monsters"]
+                    if other is not monster]
+        monster.move(occupied, forbidden, 10, 10)
+
+
+def explore(state):
+    """Alternate map and combat; defeated monsters are removed."""
+    while map_interface(state) == "monster":
+        monster = monster_at_player(state)
+        opponent = {"name": monster.monster_type,
+                    "description": f"A {monster.monster_type} challenges you!",
+                    "health": monster.hp, "power": monster.power,
+                    "money": monster.money}
+        result = fight_monster(state, opponent)
+        monster.hp = opponent["health"]
+        if monster.hp <= 0:
+            state["monsters"].remove(monster)
+        if result == "lost":
+            state["map_state"]["player"] = list(state["map_state"]["town"])
+        if not state["monsters"]:
+            spawn_monsters(state, 2)
+        move_monsters(state)
+        if result == "lost":
+            return
 
 
 def test_functions():
