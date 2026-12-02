@@ -1,5 +1,4 @@
 
-
 import random
 
 
@@ -82,16 +81,22 @@ def print_shop_menu(item1Name, item1Price, item2Name, item2Price):
     print("\\" + "-" * 22 + "/")
 
 
-print(purchase_item(123, 1000, 3))  # Enough money: (3, 631).
-print(purchase_item(123, 201, 3))   # Limited by money: (1, 78).
-print(purchase_item(341, 2112))    # Default quantity: (1, 1771).
-print(purchase_item(3141, 2112))   # Cannot afford one: (0, 2112).
-print(new_random_monster())
-print(new_random_monster())
-print(new_random_monster())
-print_welcome("Jeff", 20)
-print_welcome("Audrey", 30)
-print_welcome("Li", 16)
-print_shop_menu("Apple", 31, "Pear", 1.234)
-print_shop_menu("Egg", 0.23, "Bag of Oats", 12.34)
-print_shop_menu("Sword", 20.0, "Sunstone", 15.678)
+def test_functions():
+    """Run predetermined demonstrations without user input."""
+    print(purchase_item(123, 1000, 3))  # Enough money: (3, 631).
+    print(purchase_item(123, 201, 3))   # Limited by money: (1, 78).
+    print(purchase_item(341, 2112))    # Default quantity: (1, 1771).
+    print(purchase_item(3141, 2112))   # Cannot afford one: (0, 2112).
+    print(new_random_monster())
+    print(new_random_monster())
+    print(new_random_monster())
+    print_welcome("Jeff", 20)
+    print_welcome("Audrey", 30)
+    print_welcome("Li", 16)
+    print_shop_menu("Apple", 31, "Pear", 1.234)
+    print_shop_menu("Egg", 0.23, "Bag of Oats", 12.34)
+    print_shop_menu("Sword", 20.0, "Sunstone", 15.678)
+
+
+if __name__ == "__main__":
+    test_functions()
