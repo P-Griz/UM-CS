@@ -1,4 +1,5 @@
 
+
 import random
 import json
 import os
@@ -109,7 +110,7 @@ def new_game():
     print_welcome(name, 40)
     return {"player_name": name, "player_health": 30,
             "max_health": 30, "player_gold": 300, "player_power": 5,
-            "player_inventory": []}
+            "player_inventory": [], "map_state": create_map()}
 
 
 def town_choice(state):
@@ -214,7 +215,7 @@ def fight_monster(state, monster):
 def handle_town_action(state, choice):
     """Apply a town choice (str) to state (dict); return whether to quit."""
     if choice == "1":
-        fight_monster(state, new_random_monster())
+        explore(state)
     elif choice == "2":
         rest_player(state)
     elif choice == "3":
@@ -361,6 +362,7 @@ def state_to_data(state):
 def data_to_state(data):
     """Validate data (dict) and return usable game state (dict)."""
     validate_save(data)
+    validate_map(data)
     return data
 
 
@@ -413,6 +415,249 @@ def start_game():
         state = load_game()
         if state is not None:
             return state
+
+
+def random_map_square(occupied):
+    """Return a random [x, y] square not in occupied (list of pairs)."""
+    available = []
+    for y in range(10):
+        for x in range(10):
+            if [x, y] not in occupied:
+                available.append([x, y])
+    if not available:
+        raise ValueError("The map is full.")
+    return random.choice(available)
+
+
+def create_map():
+    """Return a fresh 10-by-10 map model with town at [0, 0]."""
+    return {"player": [0, 0], "town": [0, 0],
+            "monster": random_map_square([[0, 0]])}
+
+
+def move_player(game_state, direction):
+    """Move one square in the map model without drawing it.
+
+    Args:
+        game_state (dict): State containing map_state.
+        direction (str): up, down, left, or right.
+
+    Returns:
+        str: moved, returned_to_town, or monster_encounter. A blocked
+        move returns moved with the player position unchanged.
+    """
+    steps = {"up": [0, -1], "down": [0, 1],
+             "left": [-1, 0], "right": [1, 0]}
+    if direction not in steps:
+        raise ValueError("Unknown direction.")
+    map_state = game_state["map_state"]
+    x, y = map_state["player"]
+    dx, dy = steps[direction]
+    if not (0 <= x + dx < 10 and 0 <= y + dy < 10):
+        return "moved"
+    map_state["player"] = [x + dx, y + dy]
+    if map_state["player"] == map_state["town"]:
+        return "returned_to_town"
+    if map_state["player"] == map_state["monster"]:
+        return "monster_encounter"
+    return "moved"
+
+
+def draw_text_map(state):
+    """Print a grid based only on state (dict); do not change the model."""
+    map_state = state["map_state"]
+    print("\nP = player, T = town, M = monster, . = trail")
+    for y in range(10):
+        row = ""
+        for x in range(10):
+            position = [x, y]
+            symbol = "."
+            if position == map_state["town"]:
+                symbol = "T"
+            if position == map_state["monster"]:
+                symbol = "M"
+            if position == map_state["player"]:
+                symbol = "P"
+            row += symbol
+        print(row)
+    print(f"Player: {map_state['player']} | Town: {map_state['town']}")
+
+
+def text_map_interface(state):
+    """Update state through movement; return town or monster on arrival."""
+    directions = {"w": "up", "s": "down", "a": "left", "d": "right"}
+    draw_text_map(state)
+    while True:
+        choice = get_choice("Move: w/a/s/d, then Enter: ", list(directions))
+        before = list(state["map_state"]["player"])
+        event = move_player(state, directions[choice])
+        if before == state["map_state"]["player"]:
+            print("The map ends here. Choose another direction.")
+        draw_text_map(state)
+        if event == "returned_to_town":
+            return "town"
+        if event == "monster_encounter":
+            return "monster"
+
+
+def explore(state):
+    """Alternate map exploration and combat, returning only in town."""
+    while map_interface(state) == "monster":
+        result = fight_monster(state, new_random_monster())
+        map_state = state["map_state"]
+        map_state["monster"] = random_map_square(
+            [map_state["town"], map_state["player"]])
+        if result == "lost":
+            map_state["player"] = list(map_state["town"])
+            return
+
+
+def load_pygame():
+    """Import and return Pygame without its startup greeting."""
+    os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+    import pygame
+    return pygame
+
+
+def draw_text(screen, text, font, color, x_position, y_position):
+    """Render a string as an image and draw it on the screen.
+
+    Args:
+        screen (pygame.Surface): Surface to draw on.
+        text (str): Text to display.
+        font (pygame.font.Font): Font used to render the text.
+        color (tuple): Red, green, and blue color values.
+        x_position (int): Horizontal pixel position.
+        y_position (int): Vertical pixel position.
+
+    Returns:
+        None.
+    """
+    text_image = font.render(text, True, color)
+    screen.blit(text_image, (x_position, y_position))
+
+
+def draw_map(state):
+    """Draw the 10-by-10 model in the open map window, without edits.
+
+    Args:
+        state (dict): Player, town, and the fixed monster square.
+
+    Returns:
+        None. Each grid square is exactly 32 by 32 pixels.
+    """
+    pygame = load_pygame()
+    screen = pygame.display.get_surface()
+    screen.fill((23, 30, 35))
+    for y in range(10):
+        for x in range(10):
+            square = (32 * x, 32 * y, 32, 32)
+            pygame.draw.rect(screen, (45, 58, 53), square)
+            pygame.draw.rect(screen, (67, 81, 73), square, 1)
+    town_x, town_y = state["map_state"]["town"]
+    pygame.draw.circle(screen, (80, 210, 110),
+                       (32 * town_x + 16, 32 * town_y + 16), 13)
+    monster_x, monster_y = state["map_state"]["monster"]
+    pygame.draw.circle(screen, (235, 80, 75),
+                       (32 * monster_x + 16, 32 * monster_y + 16), 11)
+    x, y = state["map_state"]["player"]
+    pygame.draw.rect(screen, (100, 180, 255), (32 * x + 7, 32 * y + 7, 18, 18))
+    text_font = pygame.font.SysFont("Arial", 16)
+    lines = ["Arrow keys / WASD: move one square",
+             "Blue square: you   Green circle: town",
+             "Red circles: monsters",
+             f"HP: {state['player_health']}   Gold: {state['player_gold']}",
+             "Esc / close window: return to town"]
+    for index, line in enumerate(lines):
+        draw_text(screen, line, text_font, (235, 240, 235),
+                  8, 331 + index * 22)
+    pygame.display.flip()
+
+
+def graphical_map_event(state, event):
+    """Apply one Pygame event; return town, monster, or None.
+
+    Args:
+        state (dict): Mutable game state.
+        event (pygame.event.Event): One queued window or keyboard event.
+
+    Returns:
+        str or None: A destination when exploration ends, else None.
+    """
+    pygame = load_pygame()
+    if event.type == pygame.QUIT or (
+            event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
+        state["map_state"]["player"] = list(state["map_state"]["town"])
+        return "town"
+    if event.type != pygame.KEYDOWN:
+        return None
+    directions = {pygame.K_UP: "up", pygame.K_w: "up",
+                  pygame.K_DOWN: "down", pygame.K_s: "down",
+                  pygame.K_LEFT: "left", pygame.K_a: "left",
+                  pygame.K_RIGHT: "right", pygame.K_d: "right"}
+    if event.key not in directions:
+        return None
+    result = move_player(state, directions[event.key])
+    if result == "monster_encounter":
+        return "monster"
+    if result == "returned_to_town":
+        return "town"
+    return None
+
+
+def map_interface(state):
+    """Open the map window; return town or monster with updated state."""
+    try:
+        pygame = load_pygame()
+    except ImportError:
+        print("The map window needs Pygame. In your terminal run:")
+        print("python -m pip install -r requirements.txt")
+        choice = get_choice("1) Use text map  2) Return to town: ", ["1", "2"])
+        if choice == "1":
+            return text_map_interface(state)
+        state["map_state"]["player"] = list(state["map_state"]["town"])
+        return "town"
+    pygame.display.init()
+    pygame.font.init()
+    try:
+        pygame.display.set_mode((320, 448))
+        pygame.display.set_caption("Pinehaven - arrow keys to explore")
+        pygame.key.set_repeat()  # Holding a key does not repeat movement.
+        clock = pygame.time.Clock()
+        print("Explore in the map window using the arrow keys.")
+        draw_map(state)
+        while True:
+            for event in pygame.event.get():
+                destination = graphical_map_event(state, event)
+                if destination is not None:
+                    draw_map(state)
+                    if destination == "monster":
+                        print("Monster encounter! Continue combat in this terminal.")
+                    return destination
+            draw_map(state)
+            clock.tick(30)
+    finally:
+        pygame.display.quit()
+        pygame.font.quit()
+
+
+def validate_position(position):
+    """Raise ValueError if position is not a two-integer map coordinate."""
+    if not isinstance(position, list) or len(position) != 2:
+        raise ValueError("Invalid map position.")
+    for coordinate in position:
+        require_int(coordinate, 0, 9)
+
+
+def validate_map(data):
+    """Validate map data (dict) from JSON; raise on invalid coordinates."""
+    map_state = data["map_state"]
+    if not isinstance(map_state, dict):
+        raise ValueError("Map must be a dictionary.")
+    for key in ["player", "town", "monster"]:
+        validate_position(map_state[key])
+    if map_state["monster"] == map_state["town"]:
+        raise ValueError("A monster cannot occupy town.")
 
 
 def test_functions():
