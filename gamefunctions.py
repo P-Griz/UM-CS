@@ -1,4 +1,5 @@
 
+
 import random
 
 
@@ -106,7 +107,8 @@ def new_game():
         name = input("What is your name? ").strip()
     print_welcome(name, 40)
     return {"player_name": name, "player_health": 30,
-            "max_health": 30, "player_gold": 10, "player_power": 5}
+            "max_health": 30, "player_gold": 300, "player_power": 5,
+            "player_inventory": []}
 
 
 def town_choice(state):
@@ -115,7 +117,8 @@ def town_choice(state):
     print(f"HP: {state['player_health']}/{state['max_health']} | "
           f"Gold: {state['player_gold']}")
     print("1) Explore  2) Sleep (5 gold)  3) Quit")
-    return get_choice("> ", ["1", "2", "3"])
+    print("4) Shop  5) Inventory  6) Equip weapon")
+    return get_choice("> ", ["1", "2", "3", "4", "5", "6"])
 
 
 def rest_player(state):
@@ -135,12 +138,26 @@ def fight_choice(state, monster):
     print(f"Your HP: {state['player_health']} | "
           f"{monster['name']} HP: {monster['health']}")
     print("1) Attack  2) Run away")
-    return get_choice("> ", ["1", "2"])
+    choices = ["1", "2"]
+    if has_sunstone(state):
+        print("3) Use Sunstone (no HP loss)")
+        choices.append("3")
+    return get_choice("> ", choices)
 
 
 def player_damage(state):
     """Return the player's damage (int) from the supplied state dict."""
-    return state["player_power"]
+    damage = state["player_power"]
+    for item in state["player_inventory"]:
+        if (item["type"] == "weapon" and item["equipped"]
+                and item["currentDurability"] > 0):
+            damage += item["bonus"]
+            item["currentDurability"] -= 1
+            if item["currentDurability"] == 0:
+                item["equipped"] = False
+                print("Your sword becomes dull and is unequipped.")
+            break
+    return damage
 
 
 def combat_turn(state, monster, action):
@@ -157,6 +174,9 @@ def combat_turn(state, monster, action):
     if action == "2":
         print("You ran away.")
         return True
+    if action == "3":
+        use_sunstone(state, monster)
+        return False
     damage = player_damage(state)
     monster["health"] = max(0, monster["health"] - damage)
     state["player_health"] = max(
@@ -198,6 +218,90 @@ def handle_town_action(state, choice):
         rest_player(state)
     elif choice == "3":
         return True
+    elif choice == "4":
+        shop(state)
+    elif choice == "5":
+        show_inventory(state)
+    elif choice == "6":
+        equip_weapon(state)
+    return False
+
+
+def shop(state):
+    """Buy one item and add a fresh item dictionary to state inventory."""
+    print_shop_menu("Sword", 20, "Sunstone", 15)
+    print("Prices are in gold. 1) Sword  2) Sunstone  3) Leave shop")
+    choice = get_choice("> ", ["1", "2", "3"])
+    if choice == "3":
+        return
+    if choice == "1":
+        price = 20
+        item = {"name": "Sword", "type": "weapon", "bonus": 5,
+                "maxDurability": 3, "currentDurability": 3,
+                "equipped": False}
+    else:
+        price = 15
+        item = {"name": "Sunstone", "type": "consumable"}
+    quantity, money = purchase_item(price, state["player_gold"])
+    if quantity:
+        state["player_gold"] = money
+        state["player_inventory"].append(item)
+        print(f"Purchased {item['name']}.")
+    else:
+        print("You do not have enough gold.")
+
+
+def show_inventory(state):
+    """Print the inventory and item status from the state dictionary."""
+    print("\nInventory:")
+    if not state["player_inventory"]:
+        print("Your pack is empty.")
+    for item in state["player_inventory"]:
+        if item["type"] == "weapon":
+            status = "equipped" if item["equipped"] else "not equipped"
+            print(f"{item['name']}: {item['currentDurability']}/"
+                  f"{item['maxDurability']} durability, {status}")
+        else:
+            print(f"{item['name']}: defeats one monster without HP loss")
+
+
+def equip_weapon(state):
+    """Offer only usable weapons and None; update equipped flags."""
+    weapons = []
+    print("0) None")
+    for item in state["player_inventory"]:
+        if item["type"] == "weapon" and item["currentDurability"] > 0:
+            weapons.append(item)
+            print(f"{len(weapons)}) {item['name']} "
+                  f"({item['currentDurability']} uses left)")
+    choices = [str(number) for number in range(len(weapons) + 1)]
+    choice = int(get_choice("Equip: ", choices))
+    for item in state["player_inventory"]:
+        if item["type"] == "weapon":
+            item["equipped"] = False
+    if choice > 0:
+        weapons[choice - 1]["equipped"] = True
+        print(f"Equipped {weapons[choice - 1]['name']}.")
+    else:
+        print("No weapon equipped.")
+
+
+def has_sunstone(state):
+    """Return True if state inventory contains an unused Sunstone."""
+    for item in state["player_inventory"]:
+        if item["name"] == "Sunstone":
+            return True
+    return False
+
+
+def use_sunstone(state, monster):
+    """Consume one Sunstone to defeat monster without changing HP."""
+    for index, item in enumerate(state["player_inventory"]):
+        if item["name"] == "Sunstone":
+            state["player_inventory"].pop(index)
+            monster["health"] = 0
+            print("The Sunstone flashes. The monster is defeated!")
+            return True
     return False
 
 
