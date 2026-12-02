@@ -1,6 +1,7 @@
 
-
 import random
+import json
+import os
 
 
 def purchase_item(itemPrice, startingMoney, quantityToPurchase=1):
@@ -117,8 +118,8 @@ def town_choice(state):
     print(f"HP: {state['player_health']}/{state['max_health']} | "
           f"Gold: {state['player_gold']}")
     print("1) Explore  2) Sleep (5 gold)  3) Quit")
-    print("4) Shop  5) Inventory  6) Equip weapon")
-    return get_choice("> ", ["1", "2", "3", "4", "5", "6"])
+    print("4) Shop  5) Inventory  6) Equip weapon  7) Save and quit")
+    return get_choice("> ", ["1", "2", "3", "4", "5", "6", "7"])
 
 
 def rest_player(state):
@@ -224,6 +225,8 @@ def handle_town_action(state, choice):
         show_inventory(state)
     elif choice == "6":
         equip_weapon(state)
+    elif choice == "7":
+        return save_game(state)
     return False
 
 
@@ -303,6 +306,113 @@ def use_sunstone(state, monster):
             print("The Sunstone flashes. The monster is defeated!")
             return True
     return False
+
+
+def require_int(value, minimum, maximum):
+    """Raise ValueError unless value is an int within inclusive bounds."""
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise ValueError("Save contains an invalid number.")
+
+
+def validate_save(data):
+    """Check a loaded dictionary before using it as game state.
+
+    Args:
+        data (dict): Decoded JSON data.
+
+    Returns:
+        None. Raises ValueError or KeyError for invalid data.
+    """
+    if not isinstance(data, dict):
+        raise ValueError("Save must contain a dictionary.")
+    if not isinstance(data["player_name"], str) or not data["player_name"].strip():
+        raise ValueError("Save needs a player name.")
+    require_int(data["max_health"], 30, 30)
+    require_int(data["player_health"], 1, data["max_health"])
+    require_int(data["player_gold"], 0, 1000000000)
+    require_int(data["player_power"], 5, 5)
+    if not isinstance(data["player_inventory"], list):
+        raise ValueError("Inventory must be a list.")
+    equipped_count = 0
+    for item in data["player_inventory"]:
+        if not isinstance(item, dict):
+            raise ValueError("Inventory items must be dictionaries.")
+        if item.get("type") == "weapon" and item.get("name") == "Sword":
+            require_int(item["maxDurability"], 3, 3)
+            require_int(item["currentDurability"], 0, 3)
+            require_int(item["bonus"], 5, 5)
+            if type(item["equipped"]) is not bool:
+                raise ValueError("Equipment status must be true or false.")
+            if item["equipped"]:
+                if item["currentDurability"] == 0:
+                    raise ValueError("A dull sword cannot be equipped.")
+                equipped_count += 1
+        elif item.get("type") != "consumable" or item.get("name") != "Sunstone":
+            raise ValueError("Unknown inventory item.")
+    if equipped_count > 1:
+        raise ValueError("Only one sword may be equipped.")
+
+
+def state_to_data(state):
+    """Return a JSON-ready copy of state (dict), without changing it."""
+    return dict(state)
+
+
+def data_to_state(data):
+    """Validate data (dict) and return usable game state (dict)."""
+    validate_save(data)
+    return data
+
+
+def save_game(state, filename="savegame.json"):
+    """Save state to a JSON file; return True on success, False on error.
+
+    Args:
+        state (dict): Player, inventory, and any map information.
+        filename (str): Destination path, relative to the working folder.
+
+    Returns:
+        bool: Whether the save succeeded. A failure does not quit.
+    """
+    try:
+        data = state_to_data(state)
+        data_to_state(json.loads(json.dumps(data)))
+        # Replace the old save only after the new file is fully written.
+        with open(str(filename) + ".tmp", "w", encoding="utf-8") as save_file:
+            json.dump(data, save_file, indent=2)
+        os.replace(str(filename) + ".tmp", filename)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"Could not save: {error}")
+        return False
+    print(f"Game saved to {filename}.")
+    return True
+
+
+def load_game(filename="savegame.json"):
+    """Return state from a JSON filename, or None with an error message."""
+    try:
+        with open(filename, "r", encoding="utf-8") as save_file:
+            data = json.load(save_file)
+        state = data_to_state(data)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"Could not load: {error}")
+        return None
+    print(f"Welcome back, {state['player_name']}!")
+    return state
+
+
+def start_game():
+    """Offer new, load, or quit; return state (dict), or None to quit."""
+    while True:
+        print("\nPINEHAVEN: 1) New game  2) Load game  3) Quit")
+        choice = get_choice("> ", ["1", "2", "3"])
+        if choice == "1":
+            return new_game()
+        if choice == "3":
+            return None
+        state = load_game()
+        if state is not None:
+            return state
 
 
 def test_functions():
